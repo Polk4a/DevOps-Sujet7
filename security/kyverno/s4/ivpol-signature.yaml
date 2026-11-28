@@ -21,7 +21,7 @@ spec:
         resources: ['pods']
     namespaceSelector:
       matchLabels:
-        kubernetes.io/metadata.name: demo
+        kubernetes.io/metadata.name: s4-test      # spike ; politique finale : demo
   matchImageReferences:
     - glob: '*'                        # toutes les images : NE PAS restreindre au registre, sinon la regle 1
                                        # ne s'applique plus et une image docker.io est admise (teste dans S3)
