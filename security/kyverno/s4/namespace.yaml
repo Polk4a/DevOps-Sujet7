@@ -1,0 +1,12 @@
+# Spike S4 - namespace de test, avec la meme Pod Security que demo (deploy/demo/namespace.yaml).
+# Les essais en mode Deny se font ici et non dans demo : avec failurePolicy Fail, tout redemarrage de demo-app
+# (image pas encore signee par la CI) serait refuse pendant le spike. La politique finale ciblera demo.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: s4-test
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
