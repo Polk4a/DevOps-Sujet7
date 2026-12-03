@@ -1,6 +1,6 @@
 # CI principale (J2) : à chaque push sur main, tests puis image construite par BuildKit sur le runner s7-forge,
 # taguée avec le SHA du commit (jamais :latest) et poussée dans le registre privé.
-# J3 ajoutera, entre le build et le push : SBOM (Syft), scan bloquant (Trivy), puis signature (Cosign).
+# J3, entre le build et le push : SBOM CycloneDX (Syft), fait ; restent le scan bloquant (Trivy) et la signature (Cosign).
 name: ci
 
 on:
@@ -56,6 +56,33 @@ jobs:
             --opt label:org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --output type=oci,dest=build/oci,tar=false
 
+      - name: SBOM CycloneDX (Syft), sur l'archive OCI avant le push
+        env:
+          SYFT_CHECK_FOR_APP_UPDATE: "false"
+        run: |
+          debut=$(date +%s%N)
+          syft scan -q oci-dir:build/oci --source-name "$IMAGE" -o cyclonedx-json=build/sbom.cdx.json
+          ms=$(( ($(date +%s%N) - debut) / 1000000 ))
+          paquets=$(jq '[.components[] | select(.type != "file")] | length' build/sbom.cdx.json)
+          deb=$(jq '[.components[] | select((.purl // "") | startswith("pkg:deb/"))] | length' build/sbom.cdx.json)
+          pypi=$(jq '[.components[] | select((.purl // "") | startswith("pkg:pypi/"))] | length' build/sbom.cdx.json)
+          [ "$paquets" -gt 0 ] || { echo "::error::SBOM sans aucun paquet : image ou entrée de Syft incorrecte"; exit 1; }
+          {
+            echo "### SBOM (Syft $(syft version -o json | jq -r .version), CycloneDX $(jq -r .specVersion build/sbom.cdx.json))"
+            echo
+            echo "- image analysée : \`$(jq -r .metadata.component.version build/sbom.cdx.json)\`"
+            echo "- paquets : $paquets (dont $deb Debian, $pypi Python)"
+            echo "- durée : ${ms} ms"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: SBOM conservé comme artefact du job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ github.sha }}
+          path: build/sbom.cdx.json
+          retention-days: 30
+          if-no-files-found: error
+
       - name: Push dans le registre, tag = SHA du commit
         id: push
         env:
@@ -66,6 +93,9 @@ jobs:
           crane push build/oci "$IMAGE:$GITHUB_SHA"
           digest="$(crane digest "$IMAGE:$GITHUB_SHA")"
           crane auth logout registry.s7.internal
+          # Le SBOM doit décrire exactement l'image publiée
+          sbom_digest="$(jq -r .metadata.component.version build/sbom.cdx.json)"
+          [ "$digest" = "$sbom_digest" ] || { echo "::error::digest poussé $digest différent de celui du SBOM $sbom_digest"; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           {
             echo "### Image publiée"
