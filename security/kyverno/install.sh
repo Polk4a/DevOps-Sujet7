@@ -3,10 +3,12 @@
 # - Helm et le chart Kyverno sont téléchargés depuis leurs sources officielles et vérifiés par SHA-256
 #   (versions.yaml) avant usage. Pas de « helm repo add » : on installe le fichier .tgz vérifié.
 # - Le chart doit correspondre à kyverno_app (appVersion), sinon arrêt.
-# - La CA du projet (security/ca/ca.crt) est donnée aux contrôleurs : Kyverno lit signatures et
-#   attestations dans registry.s7.internal en TLS, sans mode non sécurisé.
+# - Les contrôleurs reçoivent un paquet de CA : CA publiques de l'hôte + CA du projet (security/ca/ca.crt),
+#   dans la ConfigMap kyverno-ca-bundle, montée avec subPath via extraVolumes/extraVolumeMounts (values.yaml).
+#   Sans les CA publiques, docker.io ou ghcr.io échoueraient en x509 au lieu du message de la règle d'origine.
+#   Kyverno lit signatures et attestations dans registry.s7.internal en TLS, sans mode non sécurisé.
 # - Helm garde cache et configuration dans ~/.local/share/s7/helm (compte Linux partagé, rien dans ~/.config).
-# Relançable : affiche INSTALLE, MIS A JOUR ou INCHANGE selon l'empreinte (chart + valeurs + CA).
+# Relançable : affiche INSTALLE, MIS A JOUR ou INCHANGE selon l'empreinte (chart + valeurs + paquet de CA).
 # Aucune politique n'est appliquée ici : sans politique, Kyverno n'admet ni ne refuse rien.
 # shellcheck source=../../infra/lib.sh
 source "$(dirname "$0")/../../infra/lib.sh"
@@ -50,6 +52,12 @@ step_end
 
 step_start "kyverno : installation"
 empreinte="$(cat "$CHART" "$VALUES" "$PAQUET" | sha256sum | cut -c1-16)"
+# Le paquet (~220 Ko) va dans une ConfigMap créée ici, pas dans les valeurs Helm : Helm garde une copie
+# de chaque version (chart + valeurs) dans un Secret limité à 1 Mo, et le chart Kyverno en prend déjà l'essentiel.
+# --server-side : pas d'annotation last-applied (limitée à 256 Ko).
+kctl create namespace "$NS" --dry-run=client -o yaml | kctl apply -f - >/dev/null
+kctl -n "$NS" create configmap kyverno-ca-bundle --from-file=ca-certificates.crt="$PAQUET" \
+  --dry-run=client -o yaml | kctl apply --server-side --force-conflicts -f - >/dev/null
 statut="$(helm status "$RELEASE" -n "$NS" -o json 2>/dev/null \
   | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["info"]["status"])' 2>/dev/null || echo absent)"
 actuelle="$(helm get values "$RELEASE" -n "$NS" -o json 2>/dev/null \
@@ -61,9 +69,10 @@ else
   [[ "$statut" == absent ]] && resultat=INSTALLE || resultat="MIS A JOUR"
   helm upgrade --install "$RELEASE" "$CHART" -n "$NS" --create-namespace \
     -f "$VALUES" \
-    --set-file global.caCertificates.data="$PAQUET" \
     --set-string s7.empreinte="$empreinte" \
     --rollback-on-failure --timeout 10m >/dev/null
+  # Les fichiers montés par subPath ne se mettent pas à jour seuls : redémarrage des contrôleurs
+  kctl -n "$NS" rollout restart deployment >/dev/null
 fi
 ok "kyverno : $resultat (empreinte $empreinte)"
 step_end
@@ -79,7 +88,9 @@ autres="$(kctl -n "$NS" get pods -o jsonpath='{range .items[*]}{range .spec.cont
 kctl get crd imagevalidatingpolicies.policies.kyverno.io \
   -o jsonpath='{.spec.versions[?(@.served==true)].name}' | grep -qw v1 \
   || die "API policies.kyverno.io/v1 ImageValidatingPolicy absente"
-charge="$(kctl -n "$NS" get configmap kyverno-admission-controller-ca-certificates -o jsonpath='{.data.ca-certificates}')"
+kctl -n "$NS" get deployment kyverno-admission-controller -o jsonpath='{.spec.template.spec.volumes[*].configMap.name}' \
+  | grep -qw kyverno-ca-bundle || die "le contrôleur d'admission ne monte pas la ConfigMap kyverno-ca-bundle"
+charge="$(kctl -n "$NS" get configmap kyverno-ca-bundle -o jsonpath='{.data.ca-certificates\.crt}')"
 grep -qF "$(sed -n 2p "$CA")" <<<"$charge" || die "CA du projet absente du contrôleur d'admission"
 [[ "$(grep -c 'BEGIN CERTIFICATE' <<<"$charge")" -gt 1 ]] \
   || die "seule la CA du projet est chargée : les registres publics échoueraient en x509"
