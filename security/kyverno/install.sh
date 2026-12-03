@@ -19,6 +19,8 @@ NS=kyverno
 RELEASE=kyverno
 VALUES="$S7_ROOT/security/kyverno/values.yaml"
 CA="$S7_ROOT/security/ca/ca.crt"
+CA_SYSTEME="${S7_CA_SYSTEME:-/etc/ssl/certs/ca-certificates.crt}"
+PAQUET="$S7_STATE_DIR/kyverno-ca-bundle.crt"
 CHART="$S7_CACHE/kyverno-chart-$CHART_V.tgz"
 
 export HELM_CACHE_HOME="$S7_STATE_DIR/helm/cache" HELM_CONFIG_HOME="$S7_STATE_DIR/helm/config" \
@@ -29,6 +31,10 @@ step_start "kyverno : fichiers vérifiés"
 [[ -x "$S7_BIN/k3s" ]] || bash "$S7_ROOT/infra/tools.sh"
 [[ -f "$S7_KUBECONFIG" ]] || die "kubeconfig absent : $S7_KUBECONFIG (make cluster)"
 [[ -s "$CA" ]] || die "CA du projet absente : $CA"
+[[ -s "$CA_SYSTEME" ]] || die "CA publiques absentes : $CA_SYSTEME (paquet ca-certificates)"
+# Paquet = CA publiques + CA du projet, régénéré à chaque passage (l'empreinte suit ses changements)
+( umask 022; cat "$CA_SYSTEME" > "$PAQUET"; printf '\n' >> "$PAQUET"; cat "$CA" >> "$PAQUET" )
+ok "paquet de CA : $(grep -c 'BEGIN CERTIFICATE' "$PAQUET") certificats (publics + CA du projet)"
 fetch_verified "https://get.helm.sh/helm-$HELM_V-linux-amd64.tar.gz" "$S7_CACHE/helm-$HELM_V.tar.gz" "$(ver checksums.helm)"
 if [[ "$("$S7_BIN/helm" version --template '{{.Version}}' 2>/dev/null || true)" != "$HELM_V" ]]; then
   tmp="$(mktemp -d)"
@@ -43,7 +49,7 @@ ok "helm $HELM_V, chart kyverno $CHART_V (Kyverno $APP_V)"
 step_end
 
 step_start "kyverno : installation"
-empreinte="$(cat "$CHART" "$VALUES" "$CA" | sha256sum | cut -c1-16)"
+empreinte="$(cat "$CHART" "$VALUES" "$PAQUET" | sha256sum | cut -c1-16)"
 statut="$(helm status "$RELEASE" -n "$NS" -o json 2>/dev/null \
   | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["info"]["status"])' 2>/dev/null || echo absent)"
 actuelle="$(helm get values "$RELEASE" -n "$NS" -o json 2>/dev/null \
@@ -55,7 +61,7 @@ else
   [[ "$statut" == absent ]] && resultat=INSTALLE || resultat="MIS A JOUR"
   helm upgrade --install "$RELEASE" "$CHART" -n "$NS" --create-namespace \
     -f "$VALUES" \
-    --set-file global.caCertificates.data="$CA" \
+    --set-file global.caCertificates.data="$PAQUET" \
     --set-string s7.empreinte="$empreinte" \
     --rollback-on-failure --timeout 10m >/dev/null
 fi
@@ -73,8 +79,9 @@ autres="$(kctl -n "$NS" get pods -o jsonpath='{range .items[*]}{range .spec.cont
 kctl get crd imagevalidatingpolicies.policies.kyverno.io \
   -o jsonpath='{.spec.versions[?(@.served==true)].name}' | grep -qw v1 \
   || die "API policies.kyverno.io/v1 ImageValidatingPolicy absente"
-kctl -n "$NS" get configmap kyverno-admission-controller-ca-certificates -o jsonpath='{.data.ca-certificates}' \
-  | python3 -I -c 'import sys; sys.exit(sys.stdin.read().strip() != open(sys.argv[1]).read().strip())' "$CA" \
-  || die "CA du projet absente du contrôleur d'admission"
-ok "Kyverno $APP_V prêt, CA du projet chargée, API ImageValidatingPolicy v1 servie ; aucune politique appliquée"
+charge="$(kctl -n "$NS" get configmap kyverno-admission-controller-ca-certificates -o jsonpath='{.data.ca-certificates}')"
+grep -qF "$(sed -n 2p "$CA")" <<<"$charge" || die "CA du projet absente du contrôleur d'admission"
+[[ "$(grep -c 'BEGIN CERTIFICATE' <<<"$charge")" -gt 1 ]] \
+  || die "seule la CA du projet est chargée : les registres publics échoueraient en x509"
+ok "Kyverno $APP_V prêt, CA publiques + CA du projet chargées, API ImageValidatingPolicy v1 servie ; aucune politique appliquée"
 step_end
