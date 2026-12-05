@@ -3,6 +3,7 @@
 #   k3s   : sert de client kubectl (« k3s kubectl »), même version que le cluster
 #   crane : lecture des digests (make pins, make deploy)
 #   syft  : SBOM CycloneDX ; copié sur s7-forge par make registry pour la CI (ADR-003)
+#   trivy : scan de vulnérabilités bloquant ; copié sur s7-forge par make registry pour la CI (ADR-003)
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
 need curl sha256sum tar
@@ -22,4 +23,10 @@ fetch_verified "https://github.com/anchore/syft/releases/download/$SYFT_V/syft_$
   "$S7_CACHE/syft-$SYFT_V.tar.gz" "$(ver checksums.syft)"
 tar -xzf "$S7_CACHE/syft-$SYFT_V.tar.gz" -C "$S7_BIN" syft
 chmod 0755 "$S7_BIN/syft"
-ok "outils de l'hôte dans $S7_BIN : k3s $K3S_V (kubectl), crane $CRANE_V, syft $SYFT_V"
+
+TRIVY_V="$(ver trivy)"
+fetch_verified "https://github.com/aquasecurity/trivy/releases/download/$TRIVY_V/trivy_${TRIVY_V#v}_Linux-64bit.tar.gz" \
+  "$S7_CACHE/trivy-$TRIVY_V.tar.gz" "$(ver checksums.trivy)"
+tar -xzf "$S7_CACHE/trivy-$TRIVY_V.tar.gz" -C "$S7_BIN" trivy
+chmod 0755 "$S7_BIN/trivy"
+ok "outils de l'hôte dans $S7_BIN : k3s $K3S_V (kubectl), crane $CRANE_V, syft $SYFT_V, trivy $TRIVY_V"
