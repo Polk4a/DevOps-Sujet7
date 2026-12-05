@@ -39,8 +39,18 @@ Faits mesurés :
     lieu que dans le webhook.
 
   Détails : [S3](../spikes/S3.md).
-- **Spike S4 sur le cluster** (webhook, mode Deny, comparaison avec `ClusterPolicy`, avertissement de dépréciation) :
-  prévu dès que le cluster de S1 existe. Ses résultats seront reportés ici.
+- **Spike S4 sur le cluster** (2026-11-28, vrai webhook, protocole joué deux fois, clé de test) : détails et
+  messages exacts dans [S4](../spikes/S4.md).
+  - `ImageValidatingPolicy` en Deny : l'image signée est admise et réécrite `tag@sha256:…` ; l'image non signée et le
+    conteneur d'initialisation non signé sont refusés avec le message de la politique. En Audit, les mêmes cas sont
+    admis et notés `fail` dans les rapports.
+  - `ClusterPolicy` (avec ou sans `cosignOCI11`) refuse **même l'image signée** (`no signatures found`) : l'ancienne
+    API ne lit pas les signatures de Cosign 3 (bundle Sigstore rangé en *referrer* OCI 1.1).
+  - Supprimer les configurations de webhook `kyverno-*` ne débloque rien : Kyverno les recrée en 0,9 s et un pod non
+    signé est encore refusé. Repasser la politique en Audit admet le pod 0,5 s après.
+  - Avec la seule CA du projet, l'image `docker.io` était refusée par une erreur x509 au lieu du message de la règle
+    d'origine : corrigé par la PR #3 (règle 8).
+  - Coût indicatif : 265 à 320 ms par `kubectl apply` d'un pod en Deny ; 168 Mi de RAM pour les 4 contrôleurs.
 
 ## Critères
 
@@ -97,7 +107,8 @@ Faits mesurés :
 
 Nous retenons l'**option 1 : Kyverno v1.19.2 (chart 3.9.2), avec l'API `ImageValidatingPolicy`**. C'est la seule
 option qui couvre à la fois la vérification de signature et d'attestation et les règles générales, avec une API qui
-existera encore lors de la soutenance. L'option 2 reste notre Plan B, sur la même installation.
+existera encore lors de la soutenance. S4 l'a confirmée sur le cluster. L'option 2 n'est un Plan B que si les images
+sont aussi signées au format de Cosign 2.6.x : S4 montre qu'elle ne lit pas les signatures de Cosign 3 (voir Plan B).
 
 Règles de conception :
 
@@ -119,9 +130,12 @@ Règles de conception :
    (mesure M3). Une procédure de secours est écrite (voir Plan B).
 7. **Délai** : `webhookConfiguration.timeoutSeconds: 15` (la vérification interroge le registre) ; la latence
    d'admission sera mesurée (M2).
-8. **Confiance TLS** : le certificat de la CA privée est fourni au contrôleur d'admission par la valeur Helm
-   `admissionController.caCertificates.data` (chart 3.9.2). `credentials.allowInsecureRegistry` n'est utilisé qu'en
-   diagnostic, jamais dans la version rendue.
+8. **Confiance TLS** : les contrôleurs qui lisent les registres (admission, background, reports) reçoivent un paquet
+   de CA : CA publiques de l'hôte + CA privée du projet. Il est rangé dans la ConfigMap `kyverno-ca-bundle` (créée par
+   `security/kyverno/install.sh`) et monté avec `subPath` sur `/etc/ssl/certs/ca-certificates.crt` via
+   `extraVolumes`/`extraVolumeMounts` (`security/kyverno/values.yaml`). La valeur `caCertificates.data` *remplace* le
+   magasin du conteneur : avec la seule CA du projet, les registres publics échouaient en x509 (S4).
+   `credentials.allowInsecureRegistry` n'est utilisé qu'en diagnostic, jamais dans la version rendue.
 9. **Politiques comme du code** : versionnées dans `security/kyverno/`, relues en PR par l'étudiant B, testées par un
    script qui applique des pods de test et vérifie qu'ils sont admis ou refusés (voir S4), indépendamment de la
    prise en charge par la CLI Kyverno.
@@ -138,8 +152,10 @@ Règles de conception :
   - quand la 1.20 sortira, la 1.19 ne recevra plus de correctifs communautaires : nous restons sur une version figée
     et non corrigée pendant la fin du projet, ce qui est acceptable pour un laboratoire mais pas en production ;
   - le contrôle a lieu à l'admission seulement : il ne protège ni les pods déjà admis, ni les namespaces exclus, ni
-    contre un administrateur du cluster qui supprimerait le webhook ;
-  - les conteneurs d'initialisation et éphémères doivent être couverts par la politique : à vérifier dans S4.
+    contre un administrateur du cluster qui passerait la politique en Audit ou la supprimerait (supprimer les
+    webhooks ne suffit pas tant que Kyverno tourne : S4) ;
+  - les conteneurs d'initialisation sont couverts (vérifié dans S4 : refus avec le message de la politique) ; les
+    conteneurs éphémères (`kubectl debug`) n'ont pas été testés.
 - **Ce qu'il faudra surveiller** : la compatibilité entre les signatures produites par Cosign 3 (spike S3) et la
   vérification de Kyverno 1.19 ; la latence d'admission ; les journaux du contrôleur d'admission.
 
@@ -147,18 +163,20 @@ Règles de conception :
 
 | Signal observable | Action | Coût |
 | --- | --- | --- |
-| L'API `ImageValidatingPolicy` ne vérifie pas nos signatures ou attestations (refus inexpliqué, fonction CEL en erreur) après une séance sur le chemin critique | basculer sur `ClusterPolicy` + `verifyImages` avec la même installation 1.19.2, qui la prend encore complètement en charge (brouillon prêt dans `security/kyverno/s4/`) | API dépréciée, à justifier dans le rapport |
-| Kyverno ne sait vérifier aucune signature produite par Cosign 3 | essayer `cosignOCI11` (ancienne API) ou faire signer par Cosign 2.6.x (Plan B de l'ADR-003) ; en dernier recours, Sigstore policy-controller | un outil de plus, règles générales séparées |
-| Kyverno bloque le cluster (webhook injoignable, politique erronée) | procédure de secours : supprimer les configurations de webhook dont le nom commence par `kyverno-` (Kyverno les recrée à son redémarrage ; comportement vérifié dans S4), puis corriger la politique en mode Audit | quelques minutes sans contrôle d'admission, à consigner au journal |
+| L'API `ImageValidatingPolicy` ne vérifie pas nos signatures ou attestations (refus inexpliqué, fonction CEL en erreur) après une séance sur le chemin critique | faire signer aussi au format de Cosign 2.6.x (repli de l'ADR-003), puis basculer sur `ClusterPolicy` + `verifyImages` avec la même installation 1.19.2 (brouillon dans `security/kyverno/s4/`). Seule, `ClusterPolicy` ne suffit pas : elle ne lit pas les signatures de Cosign 3, même avec `cosignOCI11` (S4) | API dépréciée et second format de signature dans la CI, à justifier dans le rapport |
+| Kyverno ne sait vérifier aucune signature produite par Cosign 3 | même repli Cosign 2.6.x (`cosignOCI11` déjà essayé dans S4, sans effet) ; en dernier recours, Sigstore policy-controller | un outil de plus, règles générales séparées |
+| Kyverno bloque le namespace `demo` (politique erronée, registre injoignable) | procédure de secours : repasser la politique en Audit (`kubectl patch` de `validationActions` à `[Audit]` : pod admis 0,5 s après dans S4), ou la supprimer ; corriger, puis revenir en Deny. Supprimer les configurations de webhook `kyverno-*` ne sert à rien tant que Kyverno tourne (recréées en 0,9 s, S4) | quelques minutes sans contrôle d'admission dans `demo`, à consigner au journal |
+| Kyverno arrêté (contrôleur d'admission sans pod prêt) | redémarrer le contrôleur (`kubectl -n kyverno rollout restart`) ; si impossible, supprimer les configurations de webhook `kyverno-*` (personne ne les recrée tant que Kyverno est arrêté). Non testé dans S4 | même coût ; Kyverno recrée les webhooks à son redémarrage |
 
 ## Questions que pourrait poser le jury
 
 - *Pourquoi l'API CEL plutôt que `ClusterPolicy`, qui est mieux documentée ?* Parce que `ClusterPolicy` est dépréciée
   dans la version même que nous installons, et que son retrait est annoncé.
 - *Que se passe-t-il si Kyverno est arrêté ?* Avec `failurePolicy: Fail`, aucun pod ne peut être créé dans `demo` ;
-  les autres namespaces ne sont pas concernés.
+  les autres namespaces ne sont pas concernés (pas encore testé : S4 n'a pas arrêté Kyverno).
 - *Pourquoi une règle d'origine en plus de la signature ?* Une vérification limitée aux images de notre registre ne
   dit rien des images venant d'ailleurs.
 - *Que ne protège pas le contrôle d'admission ?* Les pods déjà en cours d'exécution, les namespaces exclus, un
-  administrateur qui désactive le webhook, une CVE découverte après le déploiement.
+  administrateur qui passe la politique en Audit ou la supprime (supprimer les webhooks ne suffit pas tant que Kyverno
+  tourne : S4), une CVE découverte après le déploiement.
 - *Pourquoi commencer en Audit ?* Pour voir ce que la politique refuserait avant qu'elle ne bloque réellement.

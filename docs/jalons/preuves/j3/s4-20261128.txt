@@ -1,0 +1,69 @@
+===== audit
+namespace/s4-test created
+imagevalidatingpolicy.policies.kyverno.io/s4-verify-signature created
+NAME                  AGE   READY
+s4-verify-signature   5s    true
+[pod-signe] (320 ms) pod/pod-signe created 
+[pod-non-signe] (314 ms) pod/pod-non-signe created 
+[pod-autre-registre] (502 ms) pod/pod-autre-registre created 
+[pod-init-non-signe] (387 ms) pod/pod-init-non-signe created 
+POD                  IMAGES                                                                                                              INIT
+pod-autre-registre   docker.io/library/nginx:1.27                                                                                        <none>
+pod-init-non-signe   registry.s7.internal/s7/s4-test:signe@sha256:59cbceab544d8a401f912b436d6d2c9abb96f571335ae10e78c7ddf3aaac7976       registry.s7.internal/s7/s4-test:non-signe@sha256:6276b6885a5759caf6857f0c3b9a1c66ce036e7ebe6761c7859d194788422504
+pod-non-signe        registry.s7.internal/s7/s4-test:non-signe@sha256:6276b6885a5759caf6857f0c3b9a1c66ce036e7ebe6761c7859d194788422504   <none>
+pod-signe            registry.s7.internal/s7/s4-test:signe@sha256:59cbceab544d8a401f912b436d6d2c9abb96f571335ae10e78c7ddf3aaac7976       <none>
+NAME                                   KIND   NAME                 PASS   FAIL   WARN   ERROR   SKIP   AGE
+28935eed-f76e-4644-bfc0-daa4574233a2   Pod    pod-init-non-signe   0      1      0      0       0      10s
+47cc187f-e169-4370-ac92-ed5e0d00f9be   Pod    pod-autre-registre   0      1      0      0       0      10s
+52a9b1d4-2fa7-479a-ae75-692b2b592ccc   Pod    pod-non-signe        0      1      0      0       0      11s
+6ef95480-95ad-4b72-bf78-7ae718bc1202   Pod    pod-signe            1      0      0      0       0      11s
+pod-init-non-signe | fail | image refusee : signature Cosign absente ou invalide pour security/cosign/cosign.pub
+pod-autre-registre | fail | image docker.io/library/nginx:1.27 does not have a digest
+pod-non-signe | fail | image refusee : signature Cosign absente ou invalide pour security/cosign/cosign.pub
+pod-signe | pass | success
+===== deny
+imagevalidatingpolicy.policies.kyverno.io/s4-verify-signature configured
+[pod-signe] (317 ms) pod/pod-signe created 
+[pod-non-signe] (285 ms) Error from server: error when creating "STDIN": admission webhook "ivpol.validate.kyverno.svc-fail-finegrained-s4-verify-signature" denied the request: Policy s4-verify-signature failed: image refusee : signature Cosign absente ou invalide pour security/cosign/cosign.pub 
+[pod-autre-registre] (461 ms) Error from server: error when creating "STDIN": admission webhook "ivpol.mutate.kyverno.svc-fail-finegrained-s4-verify-signature" denied the request: Policy s4-verify-signature error: failed to update digest: failed to resolve digest for image docker.io/library/nginx:1.27: Get "https://index.docker.io/v2/": tls: failed to verify certificate: x509: certificate signed by unknown authority 
+[pod-init-non-signe] (293 ms) Error from server: error when creating "STDIN": admission webhook "ivpol.validate.kyverno.svc-fail-finegrained-s4-verify-signature" denied the request: Policy s4-verify-signature failed: image refusee : signature Cosign absente ou invalide pour security/cosign/cosign.pub 
+image du pod admis : registry.s7.internal/s7/s4-test:signe@sha256:59cbceab544d8a401f912b436d6d2c9abb96f571335ae10e78c7ddf3aaac7976
+===== cpol
+imagevalidatingpolicy.policies.kyverno.io "s4-verify-signature" deleted
+--- Audit avec mutateDigest (refusé par Kyverno)
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+Error from server: error when creating "STDIN": admission webhook "validate-policy.kyverno.svc" denied the request: spec.rules[1].verifyImages[0].mutateDigest: Invalid value: true: mutateDigest must be set to false for ‘Audit’ failure action
+--- Enforce
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io/s4-legacy-verify-signature created
+[pod-signe] (285 ms) Error from server: error when creating "STDIN": admission webhook "mutate.kyverno.svc-fail" denied the request: resource Pod/s4-test/pod-signe was blocked due to the following policies s4-legacy-verify-signature: signature-cosign: 'failed to verify image registry.s7.internal/s7/s4-test:signe: .attestors[0].entries[0].keys: no signatures found' 
+[pod-non-signe] (235 ms) Error from server: error when creating "STDIN": admission webhook "mutate.kyverno.svc-fail" denied the request: resource Pod/s4-test/pod-non-signe was blocked due to the following policies s4-legacy-verify-signature: signature-cosign: 'failed to verify image registry.s7.internal/s7/s4-test:non-signe: .attestors[0].entries[0].keys: no signatures found' 
+[pod-autre-registre] (248 ms) Error from server: error when creating "STDIN": admission webhook "validate.kyverno.svc-fail" denied the request: resource Pod/s4-test/pod-autre-registre was blocked due to the following policies s4-legacy-verify-signature: registre-autorise: 'validation error: image refusee : seules les images de registry.s7.internal/s7/ sont autorisees. rule registre-autorise failed at path /spec/containers/0/image/' 
+[pod-init-non-signe] (264 ms) Error from server: error when creating "STDIN": admission webhook "mutate.kyverno.svc-fail" denied the request: resource Pod/s4-test/pod-init-non-signe was blocked due to the following policies s4-legacy-verify-signature: signature-cosign: 'failed to verify image registry.s7.internal/s7/s4-test:signe: .attestors[0].entries[0].keys: no signatures found' 
+image du pod admis : Error from server (NotFound): pods "pod-signe" not found
+--- Enforce + cosignOCI11
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io/s4-legacy-verify-signature configured
+[pod-signe] (263 ms) Error from server: error when creating "STDIN": admission webhook "mutate.kyverno.svc-fail" denied the request: resource Pod/s4-test/pod-signe was blocked due to the following policies s4-legacy-verify-signature: signature-cosign: 'failed to verify image registry.s7.internal/s7/s4-test:signe: .attestors[0].entries[0].keys: no signatures found' 
+[pod-non-signe] (266 ms) Error from server: error when creating "STDIN": admission webhook "mutate.kyverno.svc-fail" denied the request: resource Pod/s4-test/pod-non-signe was blocked due to the following policies s4-legacy-verify-signature: signature-cosign: 'failed to verify image registry.s7.internal/s7/s4-test:non-signe: .attestors[0].entries[0].keys: no signatures found' 
+[pod-autre-registre] (257 ms) Error from server: error when creating "STDIN": admission webhook "validate.kyverno.svc-fail" denied the request: resource Pod/s4-test/pod-autre-registre was blocked due to the following policies s4-legacy-verify-signature: registre-autorise: 'validation error: image refusee : seules les images de registry.s7.internal/s7/ sont autorisees. rule registre-autorise failed at path /spec/containers/0/image/' 
+[pod-init-non-signe] (275 ms) Error from server: error when creating "STDIN": admission webhook "mutate.kyverno.svc-fail" denied the request: resource Pod/s4-test/pod-init-non-signe was blocked due to the following policies s4-legacy-verify-signature: signature-cosign: 'failed to verify image registry.s7.internal/s7/s4-test:signe: .attestors[0].entries[0].keys: no signatures found' 
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io "s4-legacy-verify-signature" deleted
+===== urgence
+imagevalidatingpolicy.policies.kyverno.io/s4-verify-signature created
+--- juste après suppression (434 ms)
+Error from server: error when creating "STDIN": admission webhook "ivpol.validate.kyverno.svc-fail-finegrained-s4-verify-signature" denied the request: Policy s4-verify-signature failed: image refusee : signature Cosign absente ou invalide pour security/cosign/cosign.pub
+--- webhooks recréés après 903 ms
+10
+===== secours
+imagevalidatingpolicy.policies.kyverno.io/s4-verify-signature patched
+pod/pod-non-signe created (admis après 486 ms)
+===== fin
+imagevalidatingpolicy.policies.kyverno.io "s4-verify-signature" deleted
+NAME                                            CPU(cores)   MEMORY(bytes)   
+kyverno-admission-controller-6d577d7f88-8jn6t   4m           57Mi            
+kyverno-background-controller-9cc6dd44f-89cxs   3m           37Mi            
+kyverno-cleanup-controller-597f6857c4-99mbp     2m           25Mi            
+kyverno-reports-controller-5c75bdc8fb-5hsx6     3m           49Mi            
+namespace "s4-test" deleted
