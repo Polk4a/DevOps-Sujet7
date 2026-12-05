@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# make registry : sur s7-forge, registre Zot en TLS (CA du projet), BuildKit et crane (ADR-002).
+# make registry : sur s7-forge, registre Zot en TLS (CA du projet), BuildKit et crane (ADR-002), syft (ADR-003).
 # - binaires des releases officielles, vérifiés par SHA-256 (versions.yaml), installés par l'hôte via SSH
 # - Zot : utilisateur système zot, port 443, lecture anonyme, push réservé au compte « ci » (htpasswd bcrypt)
 # - BuildKit : buildkitd (root, socket réservé au groupe buildkit) ; le runner est membre de ce groupe, pas de docker
@@ -15,7 +15,7 @@ fetch_verified "https://github.com/project-zot/zot/releases/download/$ZOT_V/zot-
   "$S7_CACHE/zot-$ZOT_V-minimal" "$(ver checksums.zot)"
 fetch_verified "https://github.com/moby/buildkit/releases/download/$BK_V/buildkit-$BK_V.linux-amd64.tar.gz" \
   "$S7_CACHE/buildkit-$BK_V.tar.gz" "$(ver checksums.buildkit)"
-bash "$S7_ROOT/infra/tools.sh" >/dev/null   # crane vérifié dans $S7_BIN
+bash "$S7_ROOT/infra/tools.sh" >/dev/null   # crane et syft vérifiés dans $S7_BIN
 bash "$S7_ROOT/infra/ca.sh" >/dev/null
 step_end
 
@@ -32,6 +32,7 @@ vssh s7-forge "rm -rf $T && mkdir -p -m 0700 $T"
 vscp s7-forge "$S7_CACHE/zot-$ZOT_V-minimal" "$T/zot"
 vscp s7-forge "$S7_CACHE/buildkit-$BK_V.tar.gz" "$T/buildkit.tar.gz"
 vscp s7-forge "$S7_BIN/crane" "$T/crane"
+vscp s7-forge "$S7_BIN/syft" "$T/syft"
 vscp s7-forge "$S7_ROOT/infra/forge/zot-config.json" "$T/zot-config.json"
 vscp s7-forge "$S7_ROOT/infra/forge/zot.service" "$T/zot.service"
 vscp s7-forge "$S7_ROOT/infra/forge/buildkitd.service" "$T/buildkitd.service"
@@ -69,6 +70,7 @@ for b in buildkitd buildctl buildkit-runc; do inst "$T/bk/bin/$b" "/usr/local/bi
 inst "$T/buildkitd.toml" /etc/buildkit/buildkitd.toml 0644 restart_bk
 inst "$T/buildkitd.service" /etc/systemd/system/buildkitd.service 0644 restart_bk
 inst "$T/crane" /usr/local/bin/crane 0755
+inst "$T/syft" /usr/local/bin/syft 0755   # outil appelé par la CI, aucun service à redémarrer
 # --- Services --------------------------------------------------------------------------------------------------
 systemctl daemon-reload
 systemctl enable zot buildkitd >/dev/null 2>&1
@@ -90,4 +92,7 @@ for vm in $(vm_names | grep -v s7-forge); do
     || warn "$vm : registre injoignable en TLS"
 done
 vssh s7-forge "sudo buildctl debug workers >/dev/null" && ok "BuildKit : worker OCI prêt ($BK_V)"
+syft_forge="v$(vssh s7-forge "SYFT_CHECK_FOR_APP_UPDATE=false syft version -o json | jq -r .version")"
+[[ "$syft_forge" == "$(ver syft)" ]] || die "syft $syft_forge sur s7-forge au lieu de $(ver syft)"
+ok "syft : $syft_forge"
 step_end

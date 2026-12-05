@@ -2,6 +2,7 @@
 # Outils de l'hôte, téléchargés depuis les releases officielles et vérifiés par SHA-256 (versions.yaml) :
 #   k3s   : sert de client kubectl (« k3s kubectl »), même version que le cluster
 #   crane : lecture des digests (make pins, make deploy)
+#   syft  : SBOM CycloneDX ; copié sur s7-forge par make registry pour la CI (ADR-003)
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
 need curl sha256sum tar
@@ -15,4 +16,10 @@ fetch_verified "https://github.com/google/go-containerregistry/releases/download
   "$S7_CACHE/crane-$CRANE_V.tar.gz" "$(ver checksums.crane)"
 tar -xzf "$S7_CACHE/crane-$CRANE_V.tar.gz" -C "$S7_BIN" crane
 chmod 0755 "$S7_BIN/crane"
-ok "outils de l'hôte dans $S7_BIN : k3s $K3S_V (kubectl), crane $CRANE_V"
+
+SYFT_V="$(ver syft)"
+fetch_verified "https://github.com/anchore/syft/releases/download/$SYFT_V/syft_${SYFT_V#v}_linux_amd64.tar.gz" \
+  "$S7_CACHE/syft-$SYFT_V.tar.gz" "$(ver checksums.syft)"
+tar -xzf "$S7_CACHE/syft-$SYFT_V.tar.gz" -C "$S7_BIN" syft
+chmod 0755 "$S7_BIN/syft"
+ok "outils de l'hôte dans $S7_BIN : k3s $K3S_V (kubectl), crane $CRANE_V, syft $SYFT_V"
