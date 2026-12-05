@@ -1,0 +1,36 @@
+Test manuel de Syft sur s7-forge — 06/12/2026 00:19
+(la CI ne tourne pas sur a/syft : environnement `signing` réservé à main, protection conservée)
+Rien poussé, registre non touché. Commandes lancées sous l'utilisateur runner, comme dans la CI.
+
+1. Outil
+   /usr/local/bin/syft : 1.55.0 (attendu v1.55.0 dans versions.yaml) -> conforme, make registry non relancé
+
+2. Build (copie de app/, identique à a/syft, dans /tmp/s7-syft-test)
+   buildctl build --frontend dockerfile.v0 --local context=app --local dockerfile=app --opt target=runtime
+     --opt build-arg:GIT_SHA=01fa08a9a3c50198992720a58b9ab07887e027cf
+     --opt label:org.opencontainers.image.revision=01fa08a9a3c50198992720a58b9ab07887e027cf
+     --opt label:org.opencontainers.image.source=https://github.com/Polk4a/DevOps-Sujet7
+     --output type=oci,dest=build/oci,tar=false
+   durée : 12 268 ms ; manifeste exporté sha256:fda5ae9d37de89aed375def175734f558feacd37dfba0e791f8eed972af6f5f9
+
+3. SBOM (commande exacte de ci.yml, SYFT_CHECK_FOR_APP_UPDATE=false, IMAGE=registry.s7.internal/s7/demo-app)
+   syft scan -q oci-dir:build/oci --source-name "$IMAGE" -o cyclonedx-json=build/sbom.cdx.json
+   Syft 1.55.0, CycloneDX 1.7
+   durée : 4 578 ms
+   paquets (hors fichiers) : 117 dont 87 Debian (pkg:deb/), 16 Python (pkg:pypi/) ; 2 696 fichiers
+   metadata.component.name : registry.s7.internal/s7/demo-app
+
+4. Digest
+   SBOM .metadata.component.version : sha256:fda5ae9d37de89aed375def175734f558feacd37dfba0e791f8eed972af6f5f9
+   index.json .manifests[0].digest  : sha256:fda5ae9d37de89aed375def175734f558feacd37dfba0e791f8eed972af6f5f9
+   -> ÉGAUX (1 seul manifeste dans index.json) : le contrôle du digest au push passera sur main
+
+5. Nettoyage
+   /tmp/s7-syft-test supprimé sur s7-forge (vérifié : n'existe plus)
+
+Remarques
+- Chiffres cohérents avec le build à blanc du 03/12 (build 12 s, Syft 4,5 s) et le scan de l'image déployée
+  (117 paquets : 87 Debian, 16 Python).
+- Le digest diffère de celui de l'image déployée (59cbce…) : normal, GIT_SHA et le label revision changent.
+- Première commande de build refusée (cd dans le dossier 0700 de runner depuis le compte SSH), relancée via
+  sudo -u runner bash -c ; aucun effet de bord.
