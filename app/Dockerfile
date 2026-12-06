@@ -3,7 +3,7 @@
 #   test    : tests unitaires, exécutés par la CI avant toute image (cible --opt target=test)
 #   runtime : image finale, sans outils de test, utilisateur non-root 10001
 # L'image de base est épinglée par digest (make pins). Ne jamais revenir à un tag seul.
-ARG PYTHON_IMAGE=docker.io/library/python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
+ARG PYTHON_IMAGE=docker.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 FROM ${PYTHON_IMAGE} AS deps
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1

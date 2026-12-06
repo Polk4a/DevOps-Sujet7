@@ -25,7 +25,7 @@ crane: "v0.22.1"                   # go-containerregistry, publiée le 2026-09-0
 buildkit: "v0.34.2"                # moby/buildkit, publiée le 2026-11-03 : build sans démon Docker sur s7-forge (ADR-002) ;
                                    # v0.35.0 (2026-11-11) à réévaluer après le 2026-11-18
 python_image_tag: "docker.io/library/python:3.13-slim"     # base de l'application témoin
-python_image: "docker.io/library/python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90"   # digest gelé par make pins
+python_image: "docker.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"   # digest gelé par make pins
 registry: "zot v2.1.22"            # Zot, binaire zot-linux-amd64-minimal en service systemd (ADR-002), publiée le 2026-10-06 ;
                                    # v2.1.23 (2026-11-02) à réévaluer. Plan B : Distribution v3.1.2
 github_runner: "v2.338.2"          # actions/runner, publiée le 2026-10-26. EXCEPTION au gel : GitHub refuse les jobs
