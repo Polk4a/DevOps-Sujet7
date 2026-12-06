@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Épingle les deux entrées externes qui n'ont pas de fichier de sommes figé à l'avance :
 #   1. l'image cloud Ubuntu du répertoire daté de versions.yaml : SHA256SUMS vérifié par la signature GPG d'Ubuntu
-#      (trousseau /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg du paquet ubuntu-keyring), puis somme gelée ;
+#      (trousseau ubuntu-cloudimage-keyring.gpg du paquet ubuntu-keyring), puis somme gelée ;
+#      sans droits root : S7_UBUNTU_KEYRING=<chemin du trousseau extrait par apt-get download + dpkg-deb -x> ;
 #   2. l'image de base Python : digest du tag python_image_tag, écrit dans versions.yaml et app/Dockerfile.
 # Une valeur déjà gelée n'est jamais remplacée en silence : si elle diffère de l'amont, le script s'arrête.
 # Usage : bash infra/pins.sh [--update-python]
@@ -17,8 +18,10 @@ BASE="https://cloud-images.ubuntu.com/releases/noble/$REL"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 curl -fsSL --proto '=https' -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS"
 curl -fsSL --proto '=https' -o "$TMP/SHA256SUMS.gpg" "$BASE/SHA256SUMS.gpg"
-gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg "$TMP/SHA256SUMS.gpg" "$TMP/SHA256SUMS" 2>/dev/null \
-  || die "signature GPG de SHA256SUMS invalide pour $REL"
+KEYRING="${S7_UBUNTU_KEYRING:-/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg}"
+[[ -s "$KEYRING" ]] || die "trousseau $KEYRING absent : installer le paquet ubuntu-keyring ou définir S7_UBUNTU_KEYRING"
+gpgv --keyring "$KEYRING" "$TMP/SHA256SUMS.gpg" "$TMP/SHA256SUMS" 2>"$TMP/gpgv.log" \
+  || { cat "$TMP/gpgv.log" >&2; die "signature GPG de SHA256SUMS invalide pour $REL"; }
 ok "SHA256SUMS de $REL signé par la clé des images cloud Ubuntu"
 upstream=$(awk -v f="$IMG" '$2 == f || $2 == "*"f {print $1}' "$TMP/SHA256SUMS")
 [[ -n "$upstream" ]] || die "$IMG absent de SHA256SUMS ($REL)"
